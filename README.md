@@ -120,11 +120,14 @@ The second commit of this repository holds every change to SGLang v0.5.23.
 ## Citation
 
 ```bibtex
-@inproceedings{kwon2026mage,
-  title     = {{MAGE}: All-[{MASK}] Block Already Knows Where to Look in Block Diffusion {LLM}},
-  author    = {Kwon, Omin and Kim, Yeonjae and Kim, Doyeon and Kim, Minseo and Park, Yeonhong and Lee, Jae W.},
-  booktitle = {Advances in Neural Information Processing Systems},
-  year      = {2026}
+@misc{kwon2026mageallmaskblockknows,
+      title={MAGE: All-[MASK] Block Already Knows Where to Look in Block Diffusion LLM}, 
+      author={Omin Kwon and Yeonjae Kim and Doyeon Kim and Minseo Kim and Yeonhong Park and Jae W. Lee},
+      year={2026},
+      eprint={2602.14209},
+      archivePrefix={arXiv},
+      primaryClass={cs.LG},
+      url={https://arxiv.org/abs/2602.14209}, 
 }
 ```
 
