@@ -29,6 +29,7 @@ from sglang.kernels.ops.attention.utils import (
     assert_buffer_fits,
 )
 from sglang.srt.dllm.config import DllmConfig
+from sglang.srt.dllm.mage.attention import MAGE_MIXED, MAGE_SELECT, MAGE_SPARSE
 from sglang.srt.environ import envs
 from sglang.srt.layers.attention.base_attn_backend import AttentionBackend
 from sglang.srt.layers.quantization.fp4_kv_cache_quant_method import (
@@ -347,6 +348,20 @@ class FlashInferAttnBackend(AttentionBackend):
         # FIXME: remove dllm workarounds from flashinfer
         self.dllm_config = DllmConfig.from_server_args(model_runner.server_args)
         self.is_dllm_model = self.dllm_config is not None
+        from sglang.srt.dllm.algorithm import get_algorithm_cls
+
+        self.mage_attention = (
+            get_algorithm_cls(self.dllm_config.algorithm).create_attention(
+                dllm_config=self.dllm_config, model_runner=model_runner
+            )
+            if self.is_dllm_model
+            else None
+        )
+        if self.mage_attention is not None:
+            # MAGE ranks the prefix with the prefix-only LSE of the ragged + paged split.
+            assert not envs.SGLANG_FLASHINFER_USE_PAGED.get(), (
+                "MAGE does not support SGLANG_FLASHINFER_USE_PAGED"
+            )
 
         self.kv_cache_quant_method = self.token_to_kv_pool.get_kv_cache_quant_method()
         self.prefill_kv_access = self.kv_cache_quant_method.resolve_attention_access(
@@ -792,18 +807,26 @@ class FlashInferAttnBackend(AttentionBackend):
                 plan=forward_batch.kv_loc_plan,
             )
         elif forward_mode.is_dllm_extend():
-            self.indices_updater_prefill.update(
-                req_pool_indices[:bs],
-                seq_lens[:bs],
-                seq_lens_cpu[:bs] if seq_lens_cpu is not None else None,
-                seq_lens_sum,
-                prefix_lens=seq_lens - self.dllm_config.block_size,
-                prefill_wrappers=self.prefill_cuda_graph_metadata[bs],
-                use_ragged=not self.use_paged,
-                encoder_lens=encoder_lens[:bs] if encoder_lens is not None else None,
-                spec_info=None,
-                plan=forward_batch.kv_loc_plan,
-            )
+            # MAGE's sparse and mixed graphs run no FlashInfer kernel to plan for.
+            if (
+                in_capture
+                or self.mage_attention is None
+                or self.mage_attention.needs_flashinfer_plan(forward_batch)
+            ):
+                self.indices_updater_prefill.update(
+                    req_pool_indices[:bs],
+                    seq_lens[:bs],
+                    seq_lens_cpu[:bs] if seq_lens_cpu is not None else None,
+                    seq_lens_sum,
+                    prefix_lens=seq_lens - self.dllm_config.block_size,
+                    prefill_wrappers=self.prefill_cuda_graph_metadata[bs],
+                    use_ragged=not self.use_paged,
+                    encoder_lens=encoder_lens[:bs]
+                    if encoder_lens is not None
+                    else None,
+                    spec_info=None,
+                    plan=forward_batch.kv_loc_plan,
+                )
         elif forward_mode.is_draft_extend_v2():
             self.indices_updater_prefill.update(
                 req_pool_indices[:bs],
@@ -1329,7 +1352,15 @@ class FlashInferAttnBackend(AttentionBackend):
                 and spec_info is not None
                 and getattr(spec_info, "custom_mask", None) is not None
             )
-            prefill_wrappers = self._create_prefill_wrappers(bs, use_custom_mask)
+            # MAGE captures several graph variants per batch size; all must read the wrappers
+            # that replay planning updates, so later captures reuse the first's.
+            prefill_wrappers = (
+                self.prefill_cuda_graph_metadata.get(bs)
+                if self.mage_attention is not None and forward_mode.is_dllm_extend()
+                else None
+            )
+            if prefill_wrappers is None:
+                prefill_wrappers = self._create_prefill_wrappers(bs, use_custom_mask)
             self.prefill_cuda_graph_metadata[bs] = prefill_wrappers
             self.forward_metadata = PrefillMetadata(
                 prefill_wrappers, forward_mode.is_dllm_extend(), False
@@ -1363,6 +1394,21 @@ class FlashInferAttnBackend(AttentionBackend):
         forward_batch: ForwardBatch,
         save_kv_cache=True,
     ):
+        mage_phase = (
+            self.mage_attention.phase()
+            if self.mage_attention is not None
+            and self.mage_attention.uses_mage(layer.layer_id, forward_batch, q.shape[0])
+            else None
+        )
+        if mage_phase in (MAGE_SPARSE, MAGE_MIXED):
+            if save_kv_cache:
+                self.token_to_kv_pool.set_kv_buffer(
+                    layer, KVWriteLoc.for_layer(forward_batch, layer), k, v
+                )
+            return self.mage_attention.forward_triton(
+                q, k, v, layer, forward_batch, mixed=mage_phase == MAGE_MIXED
+            )
+
         prefill_wrapper_paged = self.forward_metadata.prefill_wrappers[
             self._get_wrapper_idx(layer)
         ]
@@ -1395,6 +1441,9 @@ class FlashInferAttnBackend(AttentionBackend):
 
         # use paged attention
         if not self.forward_metadata.use_ragged:
+            assert mage_phase is None, (
+                "MAGE needs the ragged + paged split for its prefix LSE"
+            )
             if k is not None and save_kv_cache:
                 assert v is not None
                 self.token_to_kv_pool.set_kv_buffer(
@@ -1501,6 +1550,10 @@ class FlashInferAttnBackend(AttentionBackend):
                 )
 
                 o, _ = _safe_merge_state(o1, s1, o2, s2)
+                if mage_phase == MAGE_SELECT:
+                    self.mage_attention.select_topk(
+                        q=q, lse_prefix=s2, layer=layer, forward_batch=forward_batch
+                    )
 
             if save_kv_cache:
                 self.token_to_kv_pool.set_kv_buffer(

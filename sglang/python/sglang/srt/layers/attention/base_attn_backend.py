@@ -191,6 +191,8 @@ class AttentionBackend(ABC):
     # captures depends on the context length.
     prefill_cuda_graph_default_max_seq_len: Optional[int] = None
     dllm_attention = None
+    # MageAttention when the dLLM algorithm is MAGE (FlashInfer backend only).
+    mage_attention = None
 
     def shared_read_ends(self, fm: ForwardMode) -> SharedReadEnds:
         """Declare where this backend's scheduler-shared reads end per mode.

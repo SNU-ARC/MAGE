@@ -376,6 +376,11 @@ class DecodeCudaGraphRunner(BaseCudaGraphRunner):
             or create_dsv41_candidate_graph_variants(
                 model_runner, self.capture_forward_mode, self.captured_req_width
             )
+            or (
+                self.attn_backend.mage_attention.graph_variants()
+                if self.is_dllm and self.attn_backend.mage_attention is not None
+                else None
+            )
         )
 
         if (

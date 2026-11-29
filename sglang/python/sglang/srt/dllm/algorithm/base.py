@@ -56,6 +56,12 @@ class DllmAlgorithm:
         """Apply launch-time constraints owned by an algorithm."""
 
     @classmethod
+    def create_attention(cls, *, dllm_config: DllmConfig, model_runner: ModelRunner):
+        """Attention the algorithm runs in place of the backend's for denoising forwards
+        (FlashInfer backend only); None keeps the backend's attention."""
+        return None
+
+    @classmethod
     def validate_request(cls, req: Req) -> Optional[str]:
         """Return an error for unsupported request features, if any."""
         return None

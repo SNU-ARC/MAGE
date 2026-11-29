@@ -1140,6 +1140,11 @@ class ExecDllm(msgspec.Struct):
             action=argparse.BooleanOptionalAction,
         ),
     ] = True
+    dllm_mage_topk: A[
+        int,
+        "MAGE: prefix tokens kept per layer and KV head after the first denoising step of a "
+        "block (used with --dllm-algorithm MAGE).",
+    ] = 1024
 
 
 class ExecDeterministic(msgspec.Struct):

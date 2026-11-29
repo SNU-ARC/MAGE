@@ -18,6 +18,7 @@ class DllmConfig:
         capture_input_preparation: bool = False,
         delete_token_id: int | None = None,
         split_token_id: int | None = None,
+        mage_topk: int = 1024,
     ):
         self.algorithm = algorithm
         self.algorithm_config = algorithm_config
@@ -29,6 +30,7 @@ class DllmConfig:
         self.capture_input_preparation = capture_input_preparation
         self.delete_token_id = delete_token_id
         self.split_token_id = split_token_id
+        self.mage_topk = mage_topk
 
     def validate_request(self, req) -> str | None:
         from sglang.srt.dllm.algorithm import get_algorithm_cls
@@ -181,4 +183,5 @@ class DllmConfig:
             ),
             delete_token_id=delete_token_id,
             split_token_id=split_token_id,
+            mage_topk=cfg.dllm_mage_topk,
         )
